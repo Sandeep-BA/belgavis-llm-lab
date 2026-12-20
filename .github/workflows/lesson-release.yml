@@ -1,0 +1,51 @@
+# Author: Sandeep Belgavi. Merges the lesson PR and publishes a GitHub Release
+# just before the episode goes public. Safe to run more than once.
+name: Scheduled lesson release
+
+on:
+  schedule:
+    - cron: '5,15,25,35,45 13 21 12 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  BRANCH: lesson/04-lora
+  TAG: lesson-04-lora
+  NOT_BEFORE: '2026-12-21T13:00:00Z'
+  RELEASE_TITLE: 'Lesson 4: LoRA and QLoRA on a laptop GPU'
+  VIDEO: https://youtu.be/ToO5CBP5GMs
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    concurrency: lesson-release
+    steps:
+      - name: Merge the lesson and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$(date -u +%s)" -lt "$(date -u -d "$NOT_BEFORE" +%s)" ]; then
+            echo "Not release time yet ($NOT_BEFORE)."; exit 0
+          fi
+          num=$(gh pr list -R "$R" --head "$BRANCH" --state all --json number --jq '.[0].number')
+          [ -n "$num" ] || { echo "No PR for $BRANCH"; exit 1; }
+          state=$(gh pr view "$num" -R "$R" --json state --jq .state)
+          if [ "$state" = OPEN ]; then
+            gh pr merge "$num" -R "$R" --merge
+            sleep 5
+            state=$(gh pr view "$num" -R "$R" --json state --jq .state)
+          fi
+          [ "$state" = MERGED ] || { echo "PR #$num is $state"; exit 1; }
+          if gh release view "$TAG" -R "$R" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."; exit 0
+          fi
+          sha=$(gh pr view "$num" -R "$R" --json mergeCommit --jq .mergeCommit.oid)
+          notes="Code, tests and notes for this episode. Watch it: $VIDEO
+
+          Only the lessons released so far are included."
+          gh release create "$TAG" -R "$R" --target "$sha" --title "$RELEASE_TITLE" --notes "$notes"
