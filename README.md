@@ -2,6 +2,20 @@
 
 **Real numbers from real runs, in Java and Python.** Companion code for the *LLM Engineering, Measured* series on [Belgavi's AI Lab](https://www.youtube.com/@belgaviai) on YouTube. By Sandeep Belgavi.
 
+## Episode 4: Fine-tune on a laptop GPU (LoRA and QLoRA, in Java and Python)
+
+LoRA is not retraining the model. The big weight matrix `W` stays frozen; two thin matrices `A` and `B` learn a small correction next to it, and QLoRA stores the frozen base in 4 bits. On the Belgavi's Book Store help-desk cases from Episode 3, a base model answers **0 of 20** fixed prompts and the LoRA-tuned one **11 of 20** (chance is about 3), on a plain CPU in a few minutes.
+
+In this episode you will:
+
+- **Count what trains:** LoRA r=16 on all linear layers of Qwen2.5-1.5B is 18,464,768 trainable parameters (1.20%). By arithmetic, weights plus optimizer state are 22.9 GiB for a full fine-tune, 3.1 GiB for LoRA and 1.1 GiB for QLoRA.
+- **Train with the loss on the reply only:** prompt tokens get label `-100`, so the model is not paid for copying the case back.
+- **Read the curves:** validation loss falls from 3.37 to 0.089 after one epoch and is best (0.0722) at epoch 12 while train loss keeps falling; small data overfits faster.
+- **Compare base and tuned from Java:** the same 20 prompts every run, over the OpenAI-compatible `/v1/chat/completions` protocol.
+- **See the GPU numbers:** on an RTX 4060 Laptop GPU (8 GB), QLoRA on the 1.5B model peaked at 2.10 GiB in PyTorch (3,041 MiB on the whole card), against 3.41 GiB for 16-bit LoRA, with the same loss curve.
+
+The CPU path uses a tiny offline model, so its answers say nothing about real LLMs; it makes the mechanics runnable anywhere. The full walkthrough, with every command and its output, is in **[docs/04-lora.md](docs/04-lora.md)**.
+
 ## Episode 3: Your eval is lying (data leakage, JSONL and dedup in Java and Python)
 
 Same data, same model, two scores. On 2,000 synthetic help-desk cases from *Belgavi's Book Store*, a tiny naive-Bayes classifier scores **82.7%** when the data is split by row and **71.6%** when it is split by customer (mean of 10 split seeds). About 11 points came from where the line was drawn, not from the model.
@@ -104,7 +118,21 @@ mvn -B -ntp -f java/pom.xml test -Dtest=Lesson03Test
 mvn -B -ntp -q -f java/pom.xml compile exec:java   -Dexec.mainClass=dev.belgavi.llm.l03.DatasetBuilder   -Dexec.args="data/cache/l03/raw.jsonl data/cache/l03/java"
 ```
 
-**No setup:** open [`notebooks/01-tokens.ipynb`](notebooks/01-tokens.ipynb), [`notebooks/02-transformer.ipynb`](notebooks/02-transformer.ipynb) or [`notebooks/03-data.ipynb`](notebooks/03-data.ipynb) in Google Colab.
+**Episode 4, Python and Java** (CPU-only PyTorch, PEFT; no model download):
+
+```bash
+pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
+pip install -e "python[dev,l04]"
+python -m belgavi_llm.l03_data.demo --out data/cache/l03                     # Episode 3's raw cases
+mvn -B -ntp -q -f java/pom.xml compile exec:java   -Dexec.mainClass=dev.belgavi.llm.l04.TrainingExport   -Dexec.args="data/cache/l03/raw.jsonl data/cache/l04"
+python -m belgavi_llm.l04_lora.train_cpu --data-dir data/cache/l04 --out runs/l04-cpu   # a few minutes
+python -m belgavi_llm.l04_lora.serve --run runs/l04-cpu --port 8000          # second terminal: base and tuned
+mvn -B -ntp -q -f java/pom.xml compile exec:java   -Dexec.mainClass=dev.belgavi.llm.l04.Compare   -Dexec.args="http://127.0.0.1:8000 base tuned data/cache/l04/test.jsonl data/cache/l04/train.jsonl"
+```
+
+On an NVIDIA GPU with 8 GB: `make setup-gpu`, then `python -m belgavi_llm.l04_lora.train_gpu --out runs/l04-gpu --epochs 2` (downloads Qwen2.5-1.5B-Instruct).
+
+**No setup:** open [`notebooks/01-tokens.ipynb`](notebooks/01-tokens.ipynb), [`notebooks/02-transformer.ipynb`](notebooks/02-transformer.ipynb), [`notebooks/03-data.ipynb`](notebooks/03-data.ipynb) or [`notebooks/04-lora.ipynb`](notebooks/04-lora.ipynb) (choose a GPU runtime for its QLoRA cell) in Google Colab or Kaggle.
 
 Everything runs on CPU, offline after the first download, in under 10 minutes. See [docs/HARDWARE.md](docs/HARDWARE.md) if you want the optional GPU check.
 
@@ -114,9 +142,9 @@ Everything runs on CPU, offline after the first download, in under 10 minutes. S
 |---|---|---|
 | 1 | Tokens: what you are really paying for | [docs/01-tokens.md](docs/01-tokens.md) |
 | 2 | What a transformer actually computes | [docs/02-transformer.md](docs/02-transformer.md) |
-| 3 | Data: dedup, leakage and splits | **here now**: [docs/03-data.md](docs/03-data.md) |
-| 4 | LoRA and QLoRA on an 8 GB GPU | coming with Episode 4 |
-| 5 | Evaluation you can trust | coming soon |
+| 3 | Data: dedup, leakage and splits | [docs/03-data.md](docs/03-data.md) |
+| 4 | LoRA and QLoRA on an 8 GB GPU | **here now**: [docs/04-lora.md](docs/04-lora.md) |
+| 5 | Evaluation you can trust | coming with Episode 5 |
 | 6 | Quantization: int8, int4, GGUF | coming soon |
 | 7 | GPU memory, measured | coming soon |
 | 8 | Serving: KV cache and batching | coming soon |
@@ -129,7 +157,7 @@ Each episode's code lands here on the day the episode goes live. **Watch or star
 
 ```bash
 pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
-pip install -e "python[dev,l01,l02]" && pytest -q python
+pip install -e "python[dev,l01,l02,l04]" && pytest -q python
 mvn -B -ntp -f java/pom.xml test
 ```
 
